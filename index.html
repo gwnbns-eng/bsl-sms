@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BSL-SMS</title>
+<style>
+:root{color-scheme:light;--bg:#f6f7f9;--card:#fff;--ink:#14213d;--line:#cfd5e0;--gold:#8a6200;--on:#fff}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#101522;--card:#1a2133;--ink:#eef1f7;--line:#36405a;--gold:#e3b341;--on:#141000}}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:520px;padding:14px;background:var(--bg);color:var(--ink);font:16px system-ui,sans-serif}
+h1{margin:0 0 10px;color:var(--gold);font-size:1.5rem}
+nav{display:flex;gap:6px;margin-bottom:12px}
+nav button{flex:1;margin:0}
+section{display:none}section.on{display:block}
+input,textarea,select,button{width:100%;font:inherit;padding:11px;margin:5px 0;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+button.go,nav .on{background:var(--gold);color:var(--on);font-weight:700;border-color:var(--gold)}
+label.row{display:flex;gap:10px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line)}
+label.row input{width:auto;margin:0}label.row span{flex:1}
+label.row button{width:auto;margin:0;padding:6px 10px}
+#msg{min-height:1.4em;color:var(--gold);white-space:pre-wrap}
+</style></head><body>
+<h1>BSL-SMS</h1>
+<nav><button data-t="send" class="on">Send</button><button data-t="people">Contacts</button><button data-t="log">History</button><button data-t="set">Settings</button></nav>
+<div id="msg" role="status"></div>
+
+<section id="send" class="on">
+<select id="group"></select>
+<label class="row"><input type="checkbox" id="all"><span>Select all shown</span></label>
+<div id="pick"></div>
+<input id="extra" inputmode="tel" placeholder="Other numbers, separated by commas">
+<select id="tpl">
+<option value="">Choose a ready message (optional)</option>
+<option>Hello {name}, thank you for choosing Blessgate Systems Solution. Call/WhatsApp 0243408553 for support.</option>
+<option>Hello {name}, a new update of your software is ready. Call 0243408553 to arrange it.</option>
+<option>Hello {name}, this is a friendly reminder about your payment. Thank you. Blessgate 0243408553</option>
+</select>
+<textarea id="text" rows="5" placeholder="Message. {name} inserts the contact's name"></textarea>
+<small id="count">0 characters</small>
+<button class="go" id="sendBtn">Send SMS</button>
+</section>
+
+<section id="people">
+<input id="cn" placeholder="Name">
+<input id="cp" inputmode="tel" placeholder="Phone, e.g. 0243408553">
+<input id="cg" placeholder="Product, e.g. ChurchBoss">
+<button class="go" id="add">Save contact</button>
+<div id="list"></div>
+</section>
+
+<section id="log"><div id="hist"></div></section>
+
+<section id="set">
+<input id="key" type="password" placeholder="Arkesel API key">
+<input id="sender" maxlength="11" value="BLESSGATE" placeholder="Sender ID">
+<label class="row"><input type="checkbox" id="simple"><span>Simple mode (use only if normal sending is blocked)</span></label>
+<button class="go" id="save">Save settings</button>
+<button id="bal">Check SMS balance</button>
+<button id="exp">Download backup</button>
+<small>Restore a backup:</small><input type="file" id="imp" accept=".json">
+</section>
+
+<script>
+const $=id=>document.getElementById(id);
+let db={c:[],h:[],key:'',sender:'BLESSGATE',simple:false};
+try{Object.assign(db,JSON.parse(localStorage.getItem('bslsms')||'{}'))}catch(e){}
+const say=t=>{$('msg').textContent=t;scrollTo(0,0)};
+const store=()=>{try{localStorage.setItem('bslsms',JSON.stringify(db))}catch(e){say('This browser cannot save. Download a backup in Settings.')}};
+const num=p=>{let d=String(p).replace(/\D/g,'');if(d.length===10&&d[0]==='0')d='233'+d.slice(1);return /^233\d{9}$/.test(d)?d:null};
+const picked=new Set();
+const shown=()=>db.c.filter(c=>!$('group').value||c.g===$('group').value);
+
+function row(text,box,del){
+  const l=document.createElement('label');l.className='row';
+  if(box)l.append(box);
+  const s=document.createElement('span');s.textContent=text;l.append(s);
+  if(del){const b=document.createElement('button');b.textContent='Delete';b.onclick=del;l.append(b)}
+  return l;
+}
+function draw(){
+  const g=$('group').value;
+  $('group').replaceChildren(new Option('All products',''),...[...new Set(db.c.map(c=>c.g).filter(Boolean))].map(x=>new Option(x,x)));
+  $('group').value=g;
+  $('pick').replaceChildren(...shown().map(c=>{
+    const b=document.createElement('input');b.type='checkbox';b.checked=picked.has(c.p);
+    b.onchange=()=>b.checked?picked.add(c.p):picked.delete(c.p);
+    return row(c.n+' ('+c.p+')',b);
+  }));
+  $('list').replaceChildren(...db.c.map(c=>row(c.n+', '+c.p+(c.g?', '+c.g:''),null,()=>{
+    if(confirm('Delete '+c.n+'?')){db.c=db.c.filter(x=>x!==c);picked.delete(c.p);store();draw()}
+  })));
+  $('hist').replaceChildren(...db.h.map(h=>row(h)));
+}
+
+async function send(to,message){
+  if(db.simple){
+    const q=new URLSearchParams({action:'send-sms',api_key:db.key,to:to.join(','),from:db.sender,sms:message});
+    await fetch('https://sms.arkesel.com/sms/api?'+q,{mode:'no-cors'});
+    return 'Submitted (confirm on Arkesel)';
+  }
+  const r=await fetch('https://sms.arkesel.com/api/v2/sms/send',{method:'POST',headers:{'api-key':db.key,'Content-Type':'application/json'},body:JSON.stringify({sender:db.sender,message,recipients:to})});
+  const j=await r.json();
+  if(j.status!=='success')throw new Error(j.message||'Rejected by Arkesel');
+  return 'Accepted';
+}
+
+$('sendBtn').onclick=async()=>{
+  const text=$('text').value.trim();
+  const people=db.c.filter(c=>picked.has(c.p)).map(c=>({p:c.p,n:c.n}));
+  for(const x of $('extra').value.split(',').filter(s=>s.trim())){
+    const p=num(x);if(!p)return say('Wrong number: '+x);
+    if(!people.some(c=>c.p===p))people.push({p,n:'Customer'});
+  }
+  if(!db.key)return say('Enter your API key in Settings first.');
+  if(!text||!people.length)return say('Choose at least one number and type a message.');
+  if(!confirm('Send to '+people.length+' number(s)?'))return;
+  const jobs=text.includes('{name}')?people.map(c=>[[c.p],text.replaceAll('{name}',c.n)]):[[people.map(c=>c.p),text]];
+  $('sendBtn').disabled=true;say('Sending…');
+  let ok=0,bad='';
+  for(const [to,m] of jobs){
+    let result;
+    try{result=await send(to,m);ok+=to.length}
+    catch(e){result='Failed: '+e.message;bad=e.message}
+    db.h.unshift(new Date().toLocaleString()+'\n'+to.join(', ')+'\n'+result);
+  }
+  db.h=db.h.slice(0,200);store();draw();$('sendBtn').disabled=false;
+  say((db.simple?'Submitted: ':'Accepted: ')+ok+' of '+people.length+(bad?'\nError: '+bad+(bad.includes('fetch')?'\nCheck your internet. If it is fine, try Simple mode.':''):''));
+};
+
+$('add').onclick=()=>{
+  const n=$('cn').value.trim(),p=num($('cp').value);
+  if(!n||!p)return say('Enter a name and a valid Ghana number.');
+  db.c=db.c.filter(c=>c.p!==p);db.c.push({n,p,g:$('cg').value.trim()});
+  db.c.sort((a,b)=>a.n.localeCompare(b.n));
+  $('cn').value=$('cp').value='';store();draw();say('Saved '+n);
+};
+$('save').onclick=()=>{db.key=$('key').value.trim();db.sender=$('sender').value.trim()||'BLESSGATE';db.simple=$('simple').checked;store();say('Settings saved.')};
+$('bal').onclick=async()=>{
+  try{const r=await fetch('https://sms.arkesel.com/api/v2/clients/balance-details',{headers:{'api-key':db.key}});
+    const j=await r.json();say(j.data?Object.entries(j.data).map(a=>a.join(': ')).join('\n'):j.message)}
+  catch(e){say('Could not read the balance here. Check it on Arkesel.')}
+};
+$('exp').onclick=()=>{
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([JSON.stringify({...db,key:''})],{type:'application/json'}));
+  a.download='BSL-SMS-Backup.json';a.click();
+};
+$('imp').onchange=async e=>{
+  try{const d=JSON.parse(await e.target.files[0].text());if(!Array.isArray(d.c))throw 0;
+    db.c=d.c;db.h=d.h||[];store();draw();say('Backup restored.')}
+  catch(x){say('That is not a BSL-SMS backup file.')}
+};
+$('all').onchange=()=>{shown().forEach(c=>$('all').checked?picked.add(c.p):picked.delete(c.p));draw()};
+$('group').onchange=()=>{$('all').checked=false;draw()};
+$('tpl').onchange=()=>{if($('tpl').value){$('text').value=$('tpl').value;$('text').oninput()}};
+$('text').oninput=()=>{const n=$('text').value.length;$('count').textContent=n+' characters, about '+(n<=160?1:Math.ceil(n/153))+' SMS each'};
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('nav button,section').forEach(x=>x.classList.remove('on'));
+  b.classList.add('on');$(b.dataset.t).classList.add('on');
+});
+$('key').value=db.key;$('sender').value=db.sender;$('simple').checked=db.simple;
+draw();
+</script></body></html>
