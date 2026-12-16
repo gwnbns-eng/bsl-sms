@@ -49,8 +49,11 @@ label.row button{width:auto;margin:0;padding:6px 10px}
 <section id="log"><div id="hist"></div></section>
 
 <section id="set">
+<select id="prov"><option value="arkesel">Send with Arkesel</option><option value="traccar">Send with Traccar SMS Gateway (this phone)</option></select>
 <input id="key" type="password" placeholder="Arkesel API key">
 <input id="sender" maxlength="11" value="BLESSGATE" placeholder="Sender ID">
+<input id="turl" placeholder="Traccar URL, e.g. http://localhost:8082">
+<input id="ttoken" type="password" placeholder="Traccar token (Local or Cloud)">
 <label class="row"><input type="checkbox" id="simple"><span>Simple mode (use only if normal sending is blocked)</span></label>
 <button class="go" id="save">Save settings</button>
 <button id="bal">Check SMS balance</button>
@@ -60,7 +63,7 @@ label.row button{width:auto;margin:0;padding:6px 10px}
 
 <script>
 const $=id=>document.getElementById(id);
-let db={c:[],h:[],key:'',sender:'BLESSGATE',simple:false};
+let db={c:[],h:[],key:'',sender:'BLESSGATE',simple:false,prov:'arkesel',turl:'http://localhost:8082',ttoken:''};
 try{Object.assign(db,JSON.parse(localStorage.getItem('bslsms')||'{}'))}catch(e){}
 const say=t=>{$('msg').textContent=t;scrollTo(0,0)};
 const store=()=>{try{localStorage.setItem('bslsms',JSON.stringify(db))}catch(e){say('This browser cannot save. Download a backup in Settings.')}};
@@ -91,6 +94,14 @@ function draw(){
 }
 
 async function send(to,message){
+  if(db.prov==='traccar'){
+    for(const n of to){
+      const r=await fetch(db.turl,{method:'POST',headers:{'Authorization':db.ttoken,'Content-Type':'application/json'},body:JSON.stringify({to:'+'+n,message})});
+      if(!r.ok)throw new Error('Traccar replied '+r.status);
+      if(to.length>1)await new Promise(f=>setTimeout(f,1500));
+    }
+    return 'Sent to phone';
+  }
   if(db.simple){
     const q=new URLSearchParams({action:'send-sms',api_key:db.key,to:to.join(','),from:db.sender,sms:message});
     await fetch('https://sms.arkesel.com/sms/api?'+q,{mode:'no-cors'});
@@ -109,7 +120,7 @@ $('sendBtn').onclick=async()=>{
     const p=num(x);if(!p)return say('Wrong number: '+x);
     if(!people.some(c=>c.p===p))people.push({p,n:'Customer'});
   }
-  if(!db.key)return say('Enter your API key in Settings first.');
+  if(db.prov==='traccar'?!db.ttoken:!db.key)return say('Enter your key or token in Settings first.');
   if(!text||!people.length)return say('Choose at least one number and type a message.');
   if(!confirm('Send to '+people.length+' number(s)?'))return;
   const jobs=text.includes('{name}')?people.map(c=>[[c.p],text.replaceAll('{name}',c.n)]):[[people.map(c=>c.p),text]];
@@ -122,7 +133,7 @@ $('sendBtn').onclick=async()=>{
     db.h.unshift(new Date().toLocaleString()+'\n'+to.join(', ')+'\n'+result);
   }
   db.h=db.h.slice(0,200);store();draw();$('sendBtn').disabled=false;
-  say((db.simple?'Submitted: ':'Accepted: ')+ok+' of '+people.length+(bad?'\nError: '+bad+(bad.includes('fetch')?'\nCheck your internet. If it is fine, try Simple mode.':''):''));
+  say((db.simple&&db.prov!=='traccar'?'Submitted: ':'Accepted: ')+ok+' of '+people.length+(bad?'\nError: '+bad+(bad.includes('fetch')?(db.prov==='traccar'?'\nCheck that Traccar is running with its server on, and the URL is right.':'\nCheck your internet. If it is fine, try Simple mode.'):''):''));
 };
 
 $('add').onclick=()=>{
@@ -132,7 +143,7 @@ $('add').onclick=()=>{
   db.c.sort((a,b)=>a.n.localeCompare(b.n));
   $('cn').value=$('cp').value='';store();draw();say('Saved '+n);
 };
-$('save').onclick=()=>{db.key=$('key').value.trim();db.sender=$('sender').value.trim()||'BLESSGATE';db.simple=$('simple').checked;store();say('Settings saved.')};
+$('save').onclick=()=>{db.prov=$('prov').value;db.turl=$('turl').value.trim()||'http://localhost:8082';db.ttoken=$('ttoken').value.trim();db.key=$('key').value.trim();db.sender=$('sender').value.trim()||'BLESSGATE';db.simple=$('simple').checked;store();say('Settings saved.')};
 $('bal').onclick=async()=>{
   try{const r=await fetch('https://sms.arkesel.com/api/v2/clients/balance-details',{headers:{'api-key':db.key}});
     const j=await r.json();say(j.data?Object.entries(j.data).map(a=>a.join(': ')).join('\n'):j.message)}
@@ -140,7 +151,7 @@ $('bal').onclick=async()=>{
 };
 $('exp').onclick=()=>{
   const a=document.createElement('a');
-  a.href=URL.createObjectURL(new Blob([JSON.stringify({...db,key:''})],{type:'application/json'}));
+  a.href=URL.createObjectURL(new Blob([JSON.stringify({...db,key:'',ttoken:''})],{type:'application/json'}));
   a.download='BSL-SMS-Backup.json';a.click();
 };
 $('imp').onchange=async e=>{
@@ -156,6 +167,6 @@ document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
   document.querySelectorAll('nav button,section').forEach(x=>x.classList.remove('on'));
   b.classList.add('on');$(b.dataset.t).classList.add('on');
 });
-$('key').value=db.key;$('sender').value=db.sender;$('simple').checked=db.simple;
+$('prov').value=db.prov;$('turl').value=db.turl;$('ttoken').value=db.ttoken;$('key').value=db.key;$('sender').value=db.sender;$('simple').checked=db.simple;
 draw();
 </script></body></html>
